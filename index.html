@@ -52,7 +52,11 @@
   }
 
   /* The live picture's space. The punched side dots are only drawn on saved photos and clips */
-  .screen { min-width: 0; min-height: 50cqw; display: grid; place-items: center; overflow: hidden; }
+  .screen { position: relative; min-width: 0; min-height: 50cqw; display: grid; place-items: center; overflow: hidden; }
+  /* Phones: a small circle in the corner of the picture changes between the front and back cameras */
+  #flip { position: absolute; top: 4px; right: 4px; width: 44px; height: 44px; padding: 0; border: 0; border-radius: 50%; background: none; }
+  #flip svg { display: block; }
+  @media (pointer: fine), (pointer: none) { #flip { display: none; } }
   pre {
     margin: 0;
     font-family: inherit;
@@ -159,6 +163,12 @@ o88o     o8888o 8""88888P'   `Y8bood8P'  o888o o888o       `Y8bood8P'  o88o     
 
   <div class="screen" id="screen">
     <pre id="ascii" role="img" aria-label="Live ASCII view of your webcam">[ camera is off ]</pre>
+    <button id="flip" type="button" aria-label="Flip camera" hidden>
+      <svg width="44" height="44" viewBox="0 0 44 44" fill="none" stroke="#000" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <circle cx="22" cy="22" r="17" fill="#fff"/>
+        <path d="M14.1 20.6A8 8 0 0 1 28.9 18M29.8 13.1L28.9 18l-4.7-1.7M29.9 23.4A8 8 0 0 1 15.1 26M14.2 30.9l.9-4.9 4.7 1.7"/>
+      </svg>
+    </button>
   </div>
   <pre id="caption"></pre>
 
@@ -256,6 +266,7 @@ o88o     o8888o 8""88888P'   `Y8bood8P'  o888o o888o       `Y8bood8P'  o88o     
   const saveButton = $("save"), addButton = $("add"), addHint = $("addHint");
   const viewerButtons = $("viewerButtons"), grid = $("grid");
   const button = $("toggle"), detail = $("detail"), status = $("status");
+  const flipButton = $("flip");
   const caption = $("caption");
   const nameDialog = $("nameDialog"), nameForm = $("nameForm"), nameInput = $("visitor");
   const nameSave = $("nameSave");
@@ -264,6 +275,9 @@ o88o     o8888o 8""88888P'   `Y8bood8P'  o888o o888o       `Y8bood8P'  o88o     
   const ctx = canvas.getContext("2d", { willReadFrequently: true });
 
   let stream = null, frameId = 0, lastFrame = 0;
+  let facing = "user";          // the camera in use: "user" is the front one, "environment" the back
+  let switching = false;        // true while changing from one to the other
+  let visit = 0;                // goes up each time the camera is closed, so late answers are dropped
   let low = 0, high = 255;      // auto-contrast levels
   let current = "";             // the portrait now on screen
   let pending = null;           // what to do once the name is entered
@@ -285,9 +299,9 @@ o88o     o8888o 8""88888P'   `Y8bood8P'  o888o o888o       `Y8bood8P'  o88o     
   // Ask the browser where we are, then look up the city and country name
   function findPlace() {
     if (!navigator.geolocation) return;
-    const session = stream;
+    const session = visit;
     navigator.geolocation.getCurrentPosition(async position => {
-      if (stream !== session) return;
+      if (visit !== session) return;
       try {
         // Two decimals is about 1 km: enough to name a city, without sending an exact address
         const { latitude, longitude } = position.coords;
@@ -295,7 +309,7 @@ o88o     o8888o 8""88888P'   `Y8bood8P'  o888o o888o       `Y8bood8P'  o88o     
           "?latitude=" + latitude.toFixed(2) + "&longitude=" + longitude.toFixed(2) + "&localityLanguage=en");
         if (!response.ok) throw new Error(response.status);
         const data = await response.json();
-        if (stream !== session) return;
+        if (visit !== session) return;
         const city = data.city || data.locality || data.principalSubdivision;
         const country = data.countryCode
           ? new Intl.DisplayNames(["en"], { type: "region" }).of(data.countryCode)
@@ -336,8 +350,9 @@ o88o     o8888o 8""88888P'   `Y8bood8P'  o888o o888o       `Y8bood8P'  o88o     
       canvas.height = rows;
     }
 
-    // Draw mirrored, like a selfie camera
-    ctx.setTransform(-1, 0, 0, 1, cols, 0);
+    // The front camera is drawn mirrored, like a selfie camera. The back one shows things as they are
+    if (facing === "environment") ctx.setTransform(1, 0, 0, 1, 0, 0);
+    else ctx.setTransform(-1, 0, 0, 1, cols, 0);
     ctx.imageSmoothingQuality = "high";
     ctx.drawImage(video, 0, 0, cols, rows);
     const px = ctx.getImageData(0, 0, cols, rows).data;
@@ -382,7 +397,8 @@ o88o     o8888o 8""88888P'   `Y8bood8P'  o888o o888o       `Y8bood8P'  o88o     
     frameId = requestAnimationFrame(loop);
     if (holding || time - lastFrame < FRAME_MS) return;
     lastFrame = time;
-    render();
+    if (!switching) render();
+    else if (recorder) paintClip(current, new Date(), place);   // a recording carries on while cameras change
   }
 
   function snapshot() {
@@ -769,12 +785,14 @@ o88o     o8888o 8""88888P'   `Y8bood8P'  o888o o888o       `Y8bood8P'  o88o     
       const across = lines[0].length * ADVANCE - TRACKING;           // width of a line, in ems
       const size = Math.min(textW / across, portraitH / (lines.length * LINE_HEIGHT));
       const x = left + (textW - across * size) / 2;
+      const spare = portraitH - lines.length * size * LINE_HEIGHT;    // room left over after a camera flip
+      const y = top + (spare > 0.02 * portraitH ? spare / 2 : 0);
       // A whole line at a time: drawing thousands of single letters per frame made phones stutter
       g.fillStyle = "#000";
       g.font = size + "px " + TYPE;
       const stretch = lines[0].length * ADVANCE * size / g.measureText(lines[0]).width;   // 1 once the font is in
       lines.forEach((line, row) => {
-        g.setTransform(stretch, 0, 0, 1, atX + x, atY + top + row * size * LINE_HEIGHT);
+        g.setTransform(stretch, 0, 0, 1, atX + x, atY + y + row * size * LINE_HEIGHT);
         g.fillText(line, 0, 0);
       });
       g.setTransform(1, 0, 0, 1, atX, atY);
@@ -888,6 +906,64 @@ o88o     o8888o 8""88888P'   `Y8bood8P'  o888o o888o       `Y8bood8P'  o88o     
     updateButtons();
   }
 
+  // Open a camera and play it. Resolves to false if the camera was closed while this was waiting
+  async function connect(facingMode) {
+    const session = visit;
+    const media = await navigator.mediaDevices.getUserMedia({
+      video: { facingMode, width: { ideal: 640 }, height: { ideal: 480 } },
+      audio: false
+    });
+    if (visit !== session) {
+      media.getTracks().forEach(track => track.stop());
+      return false;
+    }
+    stream = media;
+    video.srcObject = media;
+    await video.play();
+    media.getVideoTracks()[0].addEventListener("ended", () => {
+      if (stream === media && !switching) stop("The camera disconnected.");
+    });
+    return visit === session;
+  }
+
+  // Only offer to flip when there is a second camera to flip to
+  async function offerFlip() {
+    const session = visit;
+    let cameras = 2;              // assume so if the browser will not say
+    try {
+      const devices = await navigator.mediaDevices.enumerateDevices();
+      cameras = devices.filter(device => device.kind === "videoinput").length;
+    } catch (err) {
+      console.warn("Could not count the cameras:", err);
+    }
+    if (visit === session) flipButton.hidden = cameras < 2;
+  }
+
+  // Change between the front and back cameras
+  async function flip() {
+    if (!stream || switching) return;
+    const session = visit, from = facing, to = from === "environment" ? "user" : "environment";
+    switching = true;             // the last picture stays up meanwhile
+    flipButton.disabled = true;
+    if (!recorder) status.textContent = "";
+    stream.getTracks().forEach(track => track.stop());      // many phones run only one camera at a time
+    try {
+      if (await connect({ exact: to })) facing = to;
+    } catch (err) {
+      console.warn("Could not switch cameras:", err);
+      if (visit !== session) return;
+      try {
+        await connect(from);                                // back to the one that worked
+        status.textContent = "Could not switch cameras.";
+      } catch (again) {
+        stop("Could not start the camera: " + again.message);
+      }
+    }
+    if (visit !== session) return;
+    switching = false;
+    flipButton.disabled = false;
+  }
+
   async function start() {
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
       status.textContent = "Camera unavailable. This page must be opened over https:// in a modern browser.";
@@ -896,17 +972,12 @@ o88o     o8888o 8""88888P'   `Y8bood8P'  o888o o888o       `Y8bood8P'  o88o     
     button.disabled = true;
     status.textContent = "Waiting for camera permission...";
     try {
-      stream = await navigator.mediaDevices.getUserMedia({
-        video: { facingMode: "user", width: { ideal: 640 }, height: { ideal: 480 } },
-        audio: false
-      });
-      video.srcObject = stream;
-      await video.play();
-      stream.getVideoTracks()[0].addEventListener("ended", () => stop("The camera disconnected."));
+      if (!await connect(facing)) return;
       button.textContent = "Close camera";
       status.textContent = "";
       frameId = requestAnimationFrame(loop);
       findPlace();
+      offerFlip();
     } catch (err) {
       const messages = {
         NotAllowedError: "Camera permission was blocked. Allow it in your browser settings and try again.",
@@ -920,6 +991,10 @@ o88o     o8888o 8""88888P'   `Y8bood8P'  o888o o888o       `Y8bood8P'  o88o     
   }
 
   function stop(message) {
+    visit++;
+    switching = false;
+    flipButton.hidden = true;
+    flipButton.disabled = false;
     cancelAnimationFrame(frameId);
     current = "";
     place = "";
@@ -937,6 +1012,7 @@ o88o     o8888o 8""88888P'   `Y8bood8P'  o888o o888o       `Y8bood8P'  o88o     
   }
 
   button.addEventListener("click", () => stream ? stop() : start());
+  flipButton.addEventListener("click", flip);
   window.addEventListener("pagehide", () => stop());
   snapButton.addEventListener("click", snapshot);
   recordButton.addEventListener("click", record);
