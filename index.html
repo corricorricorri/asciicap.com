@@ -9,12 +9,12 @@
 <meta property="og:type" content="website">
 <meta property="og:title" content="asciicap">
 <meta property="og:url" content="https://asciicap.com/">
-<meta property="og:image" content="https://asciicap.com/preview.png?v=2">
+<meta property="og:image" content="https://asciicap.com/preview.png?v=3">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
 <meta property="og:image:alt" content="asciicap written in ASCII art">
 <meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:image" content="https://asciicap.com/preview.png?v=2">
+<meta name="twitter:image" content="https://asciicap.com/preview.png?v=3">
 <style>
   /* The picture's own lettering, so it looks the same on every device: just its 15 characters, taken
      from TeX Gyre Cursor (a Courier design, GUST Font License) and thickened to match a printout */
@@ -134,7 +134,7 @@
   #status { min-height: 1.4em; margin: 14px 0 0; }
   /* The feed of approved photos, three across like a profile grid */
   #feed { margin: 28px 0 0; }
-  #feed h2 { margin: 0 0 12px; font-size: 16px; }
+  #feed h2 { margin: 0 0 12px; font-size: 16px; font-weight: normal; }
   #feed p { margin: 0; font-size: 13px; }
   #grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
   #grid button { width: 100%; min-width: 0; padding: 0; border: 1px solid #ddd; background: #fff; }
@@ -174,7 +174,7 @@ o88o     o8888o 8""88888P'   `Y8bood8P'  o888o o888o       `Y8bood8P'  o88o     
   <p id="status" role="status"></p>
 
   <section id="feed" aria-labelledby="feedTitle" hidden>
-    <h2 id="feedTitle">Recent captures</h2>
+    <h2 id="feedTitle">[ recent captures ]</h2>
     <p id="feedEmpty" hidden>No captures yet. Take a photo, then tap Add to&nbsp;feed.</p>
     <div id="grid"></div>
   </section>
@@ -557,7 +557,7 @@ o88o     o8888o 8""88888P'   `Y8bood8P'  o888o o888o       `Y8bood8P'  o88o     
           " publicly on this page.",
       sending: "Sending...",
       waiting: "It will appear on this page once approved.",
-      shown: "It is in Recent captures now.",
+      shown: "It is in [ recent captures ] now.",
       failed: "That did not go through. Please try again."
     }[sent];
   }
