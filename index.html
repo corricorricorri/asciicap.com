@@ -4,8 +4,24 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>asciicap</title>
+<link rel="icon" href="favicon.ico?v=2" sizes="48x48">
+<link rel="apple-touch-icon" href="apple-touch-icon.png?v=2">
+<meta property="og:type" content="website">
+<meta property="og:title" content="asciicap">
+<meta property="og:url" content="https://asciicap.com/">
+<meta property="og:image" content="https://asciicap.com/preview.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="asciicap written in ASCII art">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:image" content="https://asciicap.com/preview.png">
 <style>
   html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+  /* Wherever the browser would use its blue, use the favicon's green: the slider, focus outlines,
+     highlighted text and the tap flash on phones */
+  :root { --green: #33ff33; accent-color: var(--green); -webkit-tap-highlight-color: rgba(51, 255, 51, .35); }
+  :focus-visible { outline: 2px solid var(--green); outline-offset: 2px; }
+  ::selection { background: #33ff33; color: #000; }
   body {
     margin: 0;
     padding: 24px 12px;
@@ -24,6 +40,10 @@
     text-align: left;
     line-height: 1.15;
     font-size: min(14px, calc(100cqw / (104 * 0.6)));
+  }
+  /* Thick on phones, where the small art would look faint. Computers keep the thin Courier strokes. */
+  @media (pointer: coarse) {
+    .title span { font-weight: bold; -webkit-text-stroke: 0.025em currentColor; }
   }
 
   /* Printer paper: a strip of punched dots on each side */
@@ -45,7 +65,7 @@
     font-variant-ligatures: none;
   }
   /* Date and place sit below the paper, so the side dots stop with the picture */
-  #caption { text-align: center; margin-top: 1em; }
+  #caption { text-align: center; margin-top: 1em; font-size: 14px; white-space: pre-wrap; }
 
   dialog {
     width: min(340px, 86vw);
@@ -67,11 +87,15 @@
     border-radius: 0;
     font: 16px "Courier New", Courier, monospace;
     text-align: center;
+    caret-color: var(--green);
   }
+  dialog input:focus { border-color: var(--green); outline: 1px solid var(--green); outline-offset: 0; }
+  /* A name filled in by the browser is normally tinted blue. This can only be painted over. */
+  dialog input:-webkit-autofill { box-shadow: inset 0 0 0 100px #eaffea; -webkit-text-fill-color: #000; }
 
   .controls { margin-top: 20px; display: flex; flex-wrap: wrap; gap: 16px; justify-content: center; align-items: center; }
   [hidden] { display: none !important; }
-  button, #clip {
+  button {
     font: bold 16px "Courier New", Courier, monospace;
     padding: 10px 20px;
     border: 2px solid #000;
@@ -79,11 +103,18 @@
     color: #fff;
     cursor: pointer;
   }
-  #clip { background: #fff; color: #000; text-decoration: none; }
   button:disabled { opacity: .4; cursor: default; }
-  button[value="cancel"] { background: #fff; color: #000; }
+  button[value="cancel"], #last, #close { background: #fff; color: #000; }
+
+  /* A finished photo or clip, shown over the whole page */
+  #viewer { box-sizing: border-box; width: 100%; max-width: 100%; height: 100%; height: 100dvh; max-height: 100%; margin: 0; padding: 16px; border: 0; }
+  #viewer[open] { display: flex; flex-direction: column; align-items: center; }
+  #viewer img, #viewer video { flex: 1; min-height: 0; width: 100%; object-fit: contain; }
+  #viewer p { max-width: 340px; margin: 10px 0 0; font-size: 13px; text-wrap: balance; }
+  #viewer .controls { margin-top: 12px; gap: 10px; }     /* three buttons on one line, even on small phones */
   #status { min-height: 1.4em; margin: 14px 0 0; }
   footer { font-size: 13px; margin: 28px 0 0; }
+  footer a { color: inherit; text-decoration: none; }
   .permissions { margin-top: 10px; font-size: 11px; }
   .permissions summary { display: inline-block; text-decoration: underline; cursor: pointer; list-style: none; }
   .permissions summary::-webkit-details-marker { display: none; }
@@ -119,17 +150,19 @@
     <button id="toggle" type="button">Start camera</button>
     <button id="snap" type="button" disabled>Snapshot (space)</button>
     <button id="record" type="button" disabled>Record 10s</button>
-    <a id="clip" hidden>Download clip</a>
+    <button id="last" type="button" hidden>View photo</button>
     <label>Detail <input id="detail" type="range" min="50" max="180" value="90"></label>
   </div>
   <p id="status" role="status"></p>
 
   <footer>
-    Copyright &copy; Corri Greene 2026. CAD Curatorial and Design. All rights reserved.
+    Copyright &copy; <a href="https://www.instagram.com/corricorricorri/" target="_blank" rel="noopener">Corri Greene</a>
+    2026. CAD Curatorial and Design. All rights&nbsp;reserved.
     <details class="permissions">
       <summary>Permissions</summary>
       <p>This page asks to use your camera and, if you allow it, your location. Video, photos and clips
-        stay on your device. Your approximate coordinates are sent to BigDataCloud to name your&nbsp;city.</p>
+        stay on your device unless you share them. Your approximate coordinates are sent to BigDataCloud
+        to name your&nbsp;city.</p>
     </details>
   </footer>
 
@@ -142,6 +175,18 @@
         <button value="cancel">Cancel</button>
       </div>
     </form>
+  </dialog>
+
+  <dialog id="viewer" aria-label="Your printout">
+    <img id="shot" alt="Your ASCII photo" hidden>
+    <video id="reel" playsinline muted loop autoplay controls hidden></video>
+    <p id="holdHint" hidden>You can also press and hold the picture to save it.</p>
+    <p id="instaHint" hidden>Your share menu will open. Choose Instagram, then Story or&nbsp;Post.</p>
+    <div class="controls">
+      <button id="insta" type="button" hidden>Share</button>
+      <button id="save" type="button">Save</button>
+      <button id="close" type="button">Close</button>
+    </div>
   </dialog>
 
   <video id="video" playsinline muted autoplay aria-hidden="true"
@@ -166,7 +211,9 @@
 
   const $ = id => document.getElementById(id);
   const video = $("video"), out = $("ascii"), screenBox = $("screen");
-  const snapButton = $("snap"), recordButton = $("record"), clipLink = $("clip");
+  const snapButton = $("snap"), recordButton = $("record"), lastButton = $("last");
+  const viewer = $("viewer"), shot = $("shot"), reel = $("reel"), holdHint = $("holdHint");
+  const instaButton = $("insta"), instaHint = $("instaHint"), instaText = instaHint.textContent;
   const button = $("toggle"), detail = $("detail"), status = $("status");
   const caption = $("caption");
   const nameDialog = $("nameDialog"), nameForm = $("nameForm"), nameInput = $("visitor");
@@ -181,7 +228,8 @@
   let pending = null;           // what to do once the name is entered
   let holding = false;          // true while a photo that was just taken waits for its name
   const clip = document.createElement("canvas");   // what gets recorded
-  let recorder = null, countdown = 0, clipURL = "", paintClip = null;
+  let recorder = null, countdown = 0, paintClip = null;
+  let made = null;              // the last finished photo or clip
   let place = "";               // "City, Country", once known
 
   const two = n => String(n).padStart(2, "0");
@@ -272,7 +320,7 @@
 
     // On screen, the timestamp and place sit under the picture
     const now = new Date();
-    out.style.fontSize = caption.style.fontSize = (screenBox.clientWidth / (cols * RATIO)) + "px";
+    out.style.fontSize = (screenBox.clientWidth / (cols * RATIO)) + "px";
     out.textContent = current = text;
     caption.textContent = dateText(now) + "  " + timeText(now) + "\n" + place;
     if (recorder) paintClip(current, now, place);
@@ -291,17 +339,112 @@
     const text = current, when = new Date(), where = place;   // the moment being kept
 
     holding = true;                       // keep the photo on screen while the name is typed
-    askName("Save", name => {
+    askName("View photo", name => {
       makeSheet(photo, PHOTO_WIDTH, text, name)(text, when, where);
-      const link = document.createElement("a");
-      link.href = photo.toDataURL("image/png");
-      link.download = fileName(when, "png");
-      document.body.appendChild(link);
-      link.click();
-      link.remove();
-      status.textContent = "Photo saved: " + link.download;
+      photo.toBlob(blob => {
+        if (blob) keep(blob, fileName(when, "png"));
+        else status.textContent = "Could not make the photo. Please try again.";
+      }, "image/png");
     });
   }
+
+  // ---- Viewing and saving. The view opens over this page, so the page never reloads ----
+
+  const onPhone = () => matchMedia("(pointer: coarse)").matches;
+
+  function keep(blob, name) {
+    if (made) URL.revokeObjectURL(made.url);
+    const file = new File([blob], name, { type: blob.type.split(";")[0] });
+    made = { file, url: URL.createObjectURL(file), isClip: file.type.startsWith("video/"), insta: file };
+    lastButton.textContent = made.isClip ? "View clip" : "View photo";
+    if (!made.isClip) makeInstaCopy(made);
+    show();
+  }
+
+  // ---- Instagram ----
+  // A website can't post to Instagram itself. It can hand the file to the phone's share menu,
+  // where the visitor chooses Instagram.
+
+  // A tall 9:16 copy of the photo with the printout in the middle: a Story shows all of it, and a
+  // Post cropped to 4:5 still keeps it. Made ahead of time, because phones only open the share
+  // menu straight from a tap.
+  function makeInstaCopy(item) {
+    const card = document.createElement("canvas");
+    card.width = 1080;
+    card.height = 1920;
+    const g = card.getContext("2d");
+    g.fillStyle = "#fff";
+    g.fillRect(0, 0, card.width, card.height);
+    const scale = Math.min(1000 / photo.width, 1300 / photo.height);
+    const w = photo.width * scale, h = photo.height * scale;
+    g.imageSmoothingQuality = "high";
+    g.drawImage(photo, (card.width - w) / 2, (card.height - h) / 2, w, h);
+    card.toBlob(blob => {
+      if (blob) item.insta = new File([blob], item.file.name.replace(/\.png$/, "-instagram.jpg"), { type: "image/jpeg" });
+    }, "image/jpeg", 0.92);
+  }
+
+  // Instagram takes pictures and MP4 video, but not the WebM clips some browsers record
+  const canInsta = () => onPhone() && made.insta.type !== "video/webm" &&
+    !!navigator.canShare && navigator.canShare({ files: [made.insta] });
+
+  async function shareToInstagram() {
+    try {
+      await navigator.share({ files: [made.insta] });
+    } catch (err) {
+      if (err.name === "AbortError" || err.name === "InvalidStateError") return;     // dismissed, or already open
+      instaHint.textContent = "The share menu did not open. Save it, then add it from Instagram.";
+    }
+  }
+
+  function show() {
+    if (!made || viewer.open) return;
+    shot.hidden = made.isClip;
+    reel.hidden = !made.isClip;
+    const insta = canInsta();
+    instaButton.hidden = instaHint.hidden = !insta;
+    instaHint.textContent = instaText;
+    holdHint.hidden = insta || made.isClip || !onPhone();      // one hint at a time
+    if (made.isClip) { reel.src = made.url; reel.play().catch(() => {}); }
+    else shot.src = made.url;
+    history.pushState({ viewer: true }, "");   // so the phone's Back gesture closes the view, not the site
+    viewer.showModal();
+    updateButtons();
+  }
+
+  // Phones get the share sheet, which offers Save Image or Save Video. Computers get a download.
+  async function save() {
+    const { file, url } = made;
+    if (onPhone() && navigator.canShare && navigator.canShare({ files: [file] })) {
+      try {
+        await navigator.share({ files: [file] });
+        return;
+      } catch (err) {
+        if (err.name === "AbortError") return;     // the share sheet was dismissed
+      }
+    }
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = file.name;
+    link.target = "_blank";                        // never replace this page
+    viewer.appendChild(link);
+    link.click();
+    link.remove();
+  }
+
+  $("save").addEventListener("click", save);
+  instaButton.addEventListener("click", shareToInstagram);
+  $("close").addEventListener("click", () => viewer.close());
+  lastButton.addEventListener("click", show);
+  viewer.addEventListener("close", () => {
+    reel.pause();
+    if (history.state && history.state.viewer) history.back();
+    updateButtons();
+  });
+  window.addEventListener("popstate", () => {
+    if (viewer.open && !(history.state && history.state.viewer)) viewer.close();
+  });
+  if (history.state && history.state.viewer) history.replaceState(null, "");   // left over from a reload
 
   // Ask whose printout this is, then hand the name to next()
   function askName(buttonLabel, next) {
@@ -313,10 +456,11 @@
     updateButtons();
   }
 
-  const busy = () => nameDialog.open || !!recorder;
+  const busy = () => nameDialog.open || viewer.open || !!recorder;
 
   function updateButtons() {
     snapButton.disabled = recordButton.disabled = !current || busy();
+    lastButton.hidden = !made || !!recorder;
   }
 
   // ---- The saved printout: the site's font with plain dots and lines, cropped to the sheet ----
@@ -347,9 +491,15 @@
     page.height = height;
     const g = page.getContext("2d");
 
-    function type(lines, x, y, size, step, maxWidth) {
-      g.font = size + "px 'Courier New', Courier, monospace";    // same font as the site
-      lines.forEach((line, i) => g.fillText(line, x, y + i * step, maxWidth));
+    function type(lines, x, y, size, step, maxWidth, heavy) {
+      g.font = (heavy ? "bold " : "") + size + "px 'Courier New', Courier, monospace";    // same font as the site
+      g.strokeStyle = "#000";
+      g.lineWidth = 0.025 * size;
+      g.lineJoin = "round";
+      lines.forEach((line, i) => {
+        g.fillText(line, x, y + i * step, maxWidth);
+        if (heavy) g.strokeText(line, x, y + i * step, maxWidth);
+      });
     }
 
     return (text, when, where) => {
@@ -379,7 +529,7 @@
       const unjoined = lines.map(line => line.replace(/f(?=[fi])/g, "f\u200c"));    // stop "ff" and "fi" merging
       type(unjoined, left + (textW - lines[0].length * RATIO * size) / 2, top, size, size * LINE_HEIGHT);
 
-      type(LOGO, left, logoTop, logoSize, logoStep);
+      type(LOGO, left, logoTop, logoSize, logoStep, undefined, true);
 
       const date = two(when.getMonth() + 1) + "." + two(when.getDate()) + "." + when.getFullYear();
       const details = ["when: " + date + " " + timeText(when)];
@@ -421,8 +571,6 @@
       return;
     }
     recorder = rec;
-    clipLink.hidden = true;
-    URL.revokeObjectURL(clipURL);
 
     rec.ondataavailable = event => { if (event.data.size) chunks.push(event.data); };
     rec.onerror = () => { cancelClip(); status.textContent = "Recording failed. Please try again."; };
@@ -431,11 +579,8 @@
       if (rec !== recorder) return;      // cancelled, so throw it away
       cancelClip();
       const mime = rec.mimeType || type;
-      clipURL = URL.createObjectURL(new Blob(chunks, { type: mime }));
-      clipLink.href = clipURL;
-      clipLink.download = fileName(started, mime.includes("mp4") ? "mp4" : "webm");
-      clipLink.hidden = false;
-      status.textContent = "Clip ready. Download it before recording another.";
+      status.textContent = "";
+      keep(new Blob(chunks, { type: mime }), fileName(started, mime.includes("mp4") ? "mp4" : "webm"));
     };
 
     const began = performance.now();
@@ -523,12 +668,12 @@
 
   // While the camera is on, the spacebar means "snapshot", except while a name is being typed
   document.addEventListener("keydown", event => {
-    if (event.code !== "Space" || !stream || nameDialog.open) return;
+    if (event.code !== "Space" || !stream || nameDialog.open || viewer.open) return;
     event.preventDefault();
     if (!event.repeat) snapshot();
   });
   document.addEventListener("keyup", event => {
-    if (event.code === "Space" && stream && !nameDialog.open) event.preventDefault();
+    if (event.code === "Space" && stream && !nameDialog.open && !viewer.open) event.preventDefault();
   });
 })();
 </script>
