@@ -124,11 +124,21 @@
   #viewer img, #viewer video { flex: 1; min-height: 0; width: 100%; object-fit: contain; }
   #viewer p { max-width: 340px; margin: 10px 0 0; font-size: 13px; text-wrap: balance; }
   #viewer .controls { margin-top: 12px; }
-  /* Phones: three buttons to a row. Each is a third of the screen, so they all still match. */
+  /* Phones: smaller lettering and taller buttons. In the pop-ups each button is a third of the screen,
+     so they all still match */
   @media (pointer: coarse) and (max-width: 540px) {
     .controls { gap: 8px; }
     button { width: calc((100vw - 42px) / 3); padding: 13px 0; font-size: min(16px, 3.4vw); white-space: nowrap; }
-    .slider label { width: calc(100vw - 26px); }        /* lines up with the row of buttons */
+  }
+  /* Phones: the page's own buttons are two rows of two, all the same size. The rows are as wide as the
+     picture above them and the slider below, so everything lines up. View photo, once there is one,
+     takes a full row underneath */
+  @media (pointer: coarse) {
+    main > .controls { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+    main > .controls button { width: 100%; }
+    main > .controls #last, main > .controls .slider { grid-column: 1 / -1; }
+    .slider label { width: 100%; }
+    .slider input { margin: 0; }
   }
   /* Four buttons do not fit across a phone, so they sit two by two */
   @media (pointer: coarse) and (max-width: 689px) {
@@ -137,7 +147,7 @@
   @media (pointer: coarse) and (max-width: 540px) {
     #viewer .controls.four button { width: calc((100vw - 34px) / 2); }
   }
-  #status { min-height: 1.4em; margin: 14px 0 0; scroll-margin-bottom: 32px; }
+  #status { min-height: 1.4em; margin: 14px 0 0; }
   /* The feed of approved photos, three across like a profile grid */
   #feed { margin: 28px 0 0; }
   #feed h2 { margin: 0 0 12px; font-size: 16px; font-weight: normal; }
@@ -351,13 +361,13 @@ o88o     o8888o 8""88888P'   `Y8bood8P'  o888o o888o       `Y8bood8P'  o88o     
     document.fonts.load("16px 'asciicap row'");
   }
 
-  // Letters are sized so the picture fills the width. An uploaded photo can be any shape, so a tall one is
-  // also kept short enough to leave the buttons in view. The height is measured once for each width, so a
-  // phone's address bar coming and going does not make the picture jump
+  // Letters are sized so the picture fills the width. An uploaded photo can be any shape, so on a computer a
+  // tall one is also kept short enough to leave the buttons in view. (On a phone it always fills the width,
+  // to line up with the buttons.) The height is measured once for each width, so it does not jump about
   function letterSize(cols, rows) {
     const across = screenBox.clientWidth;
     const size = across / (cols * ADVANCE - TRACKING);
-    if (!still) return size;
+    if (!still || onPhone()) return size;
     if (across !== fittedWidth) {
       fittedWidth = across;
       tallest = Math.max(300, innerHeight * 0.66);
@@ -1128,7 +1138,9 @@ o88o     o8888o 8""88888P'   `Y8bood8P'  o888o o888o       `Y8bood8P'  o88o     
     frameId = requestAnimationFrame(loop);
     findPlace();
     status.textContent = "Press Capture to make your printout.";
-    status.scrollIntoView({ block: "nearest" });     // a tall photo pushes the buttons down
+    // A tall photo pushes the buttons down: scroll to them, but never past the top of the picture
+    const below = status.getBoundingClientRect().bottom + 32 - innerHeight;
+    if (below > 0) scrollBy(0, Math.min(below, screenBox.getBoundingClientRect().top - 8));
   }
 
   uploadButton.addEventListener("click", () => fileInput.click());
