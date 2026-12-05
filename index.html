@@ -57,6 +57,8 @@
   #flip { position: absolute; top: 4px; right: 4px; width: 44px; height: 44px; padding: 0; border: 0; border-radius: 50%; background: none; }
   #flip svg { display: block; }
   @media (pointer: fine), (pointer: none) { #flip { display: none; } }
+  /* Computers: shown while a photo is dragged over the page */
+  .screen.drop { outline: 2px dashed var(--green); outline-offset: -2px; }
   pre {
     margin: 0;
     font-family: inherit;
@@ -114,7 +116,7 @@
     cursor: pointer;
   }
   button:disabled { opacity: .4; cursor: default; }
-  button[value="cancel"], #last, #close { background: #fff; color: #000; }
+  button[value="cancel"], #upload, #last, #close { background: #fff; color: #000; }
 
   /* A finished photo or clip, shown over the whole page */
   #viewer { box-sizing: border-box; width: 100%; max-width: 100%; height: 100%; height: 100dvh; max-height: 100%; margin: 0; padding: 16px 12px; border: 0; }
@@ -135,7 +137,7 @@
   @media (pointer: coarse) and (max-width: 540px) {
     #viewer .controls.four button { width: calc((100vw - 34px) / 2); }
   }
-  #status { min-height: 1.4em; margin: 14px 0 0; }
+  #status { min-height: 1.4em; margin: 14px 0 0; scroll-margin-bottom: 32px; }
   /* The feed of approved photos, three across like a profile grid */
   #feed { margin: 28px 0 0; }
   #feed h2 { margin: 0 0 12px; font-size: 16px; font-weight: normal; }
@@ -177,6 +179,8 @@ o88o     o8888o 8""88888P'   `Y8bood8P'  o888o o888o       `Y8bood8P'  o88o     
     <button id="toggle" type="button">Start camera</button>
     <button id="snap" type="button" disabled>Capture</button>
     <button id="record" type="button" disabled>Record 10s</button>
+    <button id="upload" type="button">Upload photo</button>
+    <input id="file" type="file" accept="image/*" hidden>
     <button id="last" type="button" hidden>View photo</button>
     <div class="slider">
       <label>Detail <input id="detail" type="range" min="50" max="180" value="83"></label>
@@ -196,7 +200,8 @@ o88o     o8888o 8""88888P'   `Y8bood8P'  o888o o888o       `Y8bood8P'  o88o     
     <details class="permissions">
       <summary>Permissions</summary>
       <p>This page asks to use your camera and, if you allow it, your location. Video, photos and clips
-        stay on your device unless you share them. Your approximate coordinates are sent to BigDataCloud
+        stay on your device unless you share them. A photo you upload is turned into ASCII in your browser,
+        and the original is never sent anywhere. Your approximate coordinates are sent to BigDataCloud
         to name your&nbsp;city.</p>
       <p id="feedTerms" hidden>A photo you add to the feed is saved to the owner's Google Sheet, with the name
         you typed, the time and your city, and appears publicly on this page. To have it removed, message
@@ -258,6 +263,8 @@ o88o     o8888o 8""88888P'   `Y8bood8P'  o888o o888o       `Y8bood8P'  o88o     
   const TYPE = "'asciicap row', 'Courier New', Courier, monospace";      // the picture's lettering, for a canvas
   const TITLE_EDGE = 0.022;     // weight of the title on a printout: an outline this wide, in ems. 0 is lightest
   const FRAME_MS = 80;          // 12.5 frames per second, for a slightly choppy printout feel
+  const UPLOAD_WIDTH = 640;     // an uploaded photo is shrunk to the width of the camera's picture
+  const TALLEST = 2.5, WIDEST = 3;   // the longest shapes kept from an upload, as height:width and width:height
 
   const $ = id => document.getElementById(id);
   const video = $("video"), out = $("ascii"), screenBox = $("screen");
@@ -268,6 +275,8 @@ o88o     o8888o 8""88888P'   `Y8bood8P'  o888o o888o       `Y8bood8P'  o88o     
   const viewerButtons = $("viewerButtons"), grid = $("grid");
   const button = $("toggle"), detail = $("detail"), status = $("status");
   const flipButton = $("flip");
+  const uploadButton = $("upload"), fileInput = $("file");
+  const liveLabel = out.getAttribute("aria-label");
   const caption = $("caption");
   const nameDialog = $("nameDialog"), nameForm = $("nameForm"), nameInput = $("visitor");
   const nameSave = $("nameSave");
@@ -291,6 +300,9 @@ o88o     o8888o 8""88888P'   `Y8bood8P'  o888o o888o       `Y8bood8P'  o88o     
   let made = null;              // the last finished photo or clip
   let viewing = null;           // which of those the view is showing: null for one from the feed
   let place = "";               // "City, Country", once known
+  let still = null;             // an uploaded photo, shown in place of the camera
+  let opening = 0;              // goes up with each new choice, so a slow one cannot replace a newer one
+  let fittedWidth = 0, tallest = 0;     // how tall an uploaded photo may be drawn on screen
 
   const two = n => String(n).padStart(2, "0");
   const dateText = d => d.getFullYear() + "-" + two(d.getMonth() + 1) + "-" + two(d.getDate());
@@ -339,8 +351,23 @@ o88o     o8888o 8""88888P'   `Y8bood8P'  o888o o888o       `Y8bood8P'  o88o     
     document.fonts.load("16px 'asciicap row'");
   }
 
+  // Letters are sized so the picture fills the width. An uploaded photo can be any shape, so a tall one is
+  // also kept short enough to leave the buttons in view. The height is measured once for each width, so a
+  // phone's address bar coming and going does not make the picture jump
+  function letterSize(cols, rows) {
+    const across = screenBox.clientWidth;
+    const size = across / (cols * ADVANCE - TRACKING);
+    if (!still) return size;
+    if (across !== fittedWidth) {
+      fittedWidth = across;
+      tallest = Math.max(300, innerHeight * 0.66);
+    }
+    return Math.min(size, tallest / (rows * LINE_HEIGHT));
+  }
+
+  // Draws the camera, or the uploaded photo, as letters
   function render() {
-    const vw = video.videoWidth, vh = video.videoHeight;
+    const vw = still ? still.width : video.videoWidth, vh = still ? still.height : video.videoHeight;
     if (!vw || !vh) return;
 
     const cols = Number(detail.value);
@@ -351,11 +378,11 @@ o88o     o8888o 8""88888P'   `Y8bood8P'  o888o o888o       `Y8bood8P'  o88o     
       canvas.height = rows;
     }
 
-    // The front camera is drawn mirrored, like a selfie camera. The back one shows things as they are
-    if (facing === "environment") ctx.setTransform(1, 0, 0, 1, 0, 0);
+    // The front camera is drawn mirrored, like a selfie camera. The back one and uploads show things as they are
+    if (still || facing === "environment") ctx.setTransform(1, 0, 0, 1, 0, 0);
     else ctx.setTransform(-1, 0, 0, 1, cols, 0);
     ctx.imageSmoothingQuality = "high";
-    ctx.drawImage(video, 0, 0, cols, rows);
+    ctx.drawImage(still || video, 0, 0, cols, rows);
     const px = ctx.getImageData(0, 0, cols, rows).data;
 
     const lum = new Uint8Array(cols * rows);
@@ -366,19 +393,22 @@ o88o     o8888o 8""88888P'   `Y8bood8P'  o888o o888o       `Y8bood8P'  o88o     
       histogram[lum[i]]++;
     }
 
-    // Auto contrast: ignore the darkest and brightest 2%, and ease changes to avoid flicker
+    // Auto contrast: ignore the darkest and brightest 2%, and ease changes to avoid flicker.
+    // An uploaded photo holds still, so it takes its levels at once and leaves the camera's alone
     const cut = lum.length * 0.02;
     let lo = 0, hi = 255;
     for (let n = 0; lo < 255 && (n += histogram[lo]) <= cut; lo++);
     for (let n = 0; hi > 0 && (n += histogram[hi]) <= cut; hi--);
-    low += (lo - low) * 0.15;
-    high += (hi - high) * 0.15;
-    const range = Math.max(60, high - low);
+    if (!still) {
+      lo = low += (lo - low) * 0.15;
+      hi = high += (hi - high) * 0.15;
+    }
+    const range = Math.max(60, hi - lo);
 
     let text = "";
     for (let y = 0; y < rows; y++) {
       for (let x = 0; x < cols; x++) {
-        const v = Math.min(1, Math.max(0, (lum[y * cols + x] - low) / range));
+        const v = Math.min(1, Math.max(0, (lum[y * cols + x] - lo) / range));
         text += RAMP[Math.round((1 - v) * (RAMP.length - 1))];
       }
       if (y < rows - 1) text += "\n";
@@ -387,9 +417,11 @@ o88o     o8888o 8""88888P'   `Y8bood8P'  o888o o888o       `Y8bood8P'  o88o     
     // On screen, the timestamp and place sit under the picture
     const now = new Date();
     out.className = "live";
-    out.style.fontSize = (screenBox.clientWidth / (cols * ADVANCE - TRACKING)) + "px";
-    out.textContent = current = text;
-    caption.textContent = dateText(now) + "  " + timeText(now) + "\n" + place;
+    out.style.fontSize = letterSize(cols, rows) + "px";
+    current = text;
+    if (out.textContent !== text) out.textContent = text;      // an upload rarely changes
+    const stamp = dateText(now) + "  " + timeText(now) + "\n" + place;
+    if (caption.textContent !== stamp) caption.textContent = stamp;
     if (recorder) paintClip(current, now, place);
     updateButtons();
   }
@@ -403,7 +435,7 @@ o88o     o8888o 8""88888P'   `Y8bood8P'  o888o o888o       `Y8bood8P'  o88o     
   }
 
   function snapshot() {
-    if (!stream || !current || busy()) return;
+    if (!(stream || still) || !current || busy()) return;
     const text = current, when = new Date(), where = place;   // the moment being kept
 
     holding = true;                       // keep the photo on screen while the name is typed
@@ -697,7 +729,9 @@ o88o     o8888o 8""88888P'   `Y8bood8P'  o888o o888o       `Y8bood8P'  o88o     
   const busy = () => nameDialog.open || viewer.open || !!recorder || making;
 
   function updateButtons() {
-    snapButton.disabled = recordButton.disabled = !current || busy();
+    snapButton.disabled = !current || busy();
+    recordButton.disabled = !current || !!still || busy();     // there is nothing to record in a still photo
+    uploadButton.disabled = busy();
     lastButton.hidden = !made || !!recorder;
     lastButton.disabled = making;      // the next one is on its way
   }
@@ -810,7 +844,7 @@ o88o     o8888o 8""88888P'   `Y8bood8P'  o888o o888o       `Y8bood8P'  o88o     
 
   // A clip asks for the name first, so the video is ready as soon as recording ends
   function record() {
-    if (!stream || !current || busy()) return;
+    if (!stream || still || !current || busy()) return;
     if (!window.MediaRecorder || !clip.captureStream) {
       status.textContent = "This browser cannot record clips.";
       return;
@@ -971,29 +1005,45 @@ o88o     o8888o 8""88888P'   `Y8bood8P'  o888o o888o       `Y8bood8P'  o88o     
       return;
     }
     button.disabled = true;
+    opening++;                     // a photo still being opened is no longer wanted
+    const session = visit;
     status.textContent = "Waiting for camera permission...";
     try {
       if (!await connect(facing)) return;
+      dropUpload();                // the camera takes over from an uploaded photo
       button.textContent = "Close camera";
       status.textContent = "";
+      cancelAnimationFrame(frameId);
       frameId = requestAnimationFrame(loop);
       findPlace();
       offerFlip();
     } catch (err) {
+      if (visit !== session) return;     // given up on, because a photo was uploaded meanwhile
       const messages = {
         NotAllowedError: "Camera permission was blocked. Allow it in your browser settings and try again.",
         NotFoundError: "No camera was found on this device.",
         NotReadableError: "The camera is busy. Close other apps that are using it and try again."
       };
-      stop(messages[err.name] || "Could not start the camera: " + err.message);
+      const message = messages[err.name] || "Could not start the camera: " + err.message;
+      if (still && !stream) status.textContent = message;     // the uploaded photo stays up
+      else stop(message);
     } finally {
       button.disabled = false;
     }
   }
 
+  // Forget the uploaded photo, if there is one, and hand its memory back
+  function dropUpload() {
+    if (still) still.width = still.height = 0;
+    still = null;
+    fittedWidth = 0;
+    out.setAttribute("aria-label", liveLabel);
+  }
+
   function stop(message) {
     visit++;
     switching = false;
+    dropUpload();
     flipButton.hidden = true;
     flipButton.disabled = false;
     cancelAnimationFrame(frameId);
@@ -1012,6 +1062,100 @@ o88o     o8888o 8""88888P'   `Y8bood8P'  o888o o888o       `Y8bood8P'  o88o     
     if (message) status.textContent = message;
   }
 
+  // ---- Uploading. A photo from the visitor's own device, drawn the way the camera's picture is. It is read
+  // here in the browser and not sent anywhere ----
+
+  // Reads the file into a small canvas: the camera's width, the right way up, on white. The middle is kept
+  // from a picture that is very long or very wide
+  async function shrink(file) {
+    const url = URL.createObjectURL(file);
+    const image = new Image();
+    try {
+      await new Promise((done, failed) => {
+        image.onload = done;
+        image.onerror = () => failed(new Error("Not a picture this browser can read"));
+        image.src = url;
+      });
+      const w = image.naturalWidth, h = image.naturalHeight;
+      if (!w || !h) throw new Error("The picture has no size");
+      const keptW = Math.min(w, h * WIDEST), keptH = Math.min(h, w * TALLEST);
+      const width = Math.max(1, Math.min(UPLOAD_WIDTH, Math.round(keptW)));
+      let from = image;
+      // A large photo comes down in two steps, which keeps fine detail from turning into speckle
+      for (const across of [2 * width, width]) {
+        if (across > width && across >= keptW) continue;        // already that small
+        const next = document.createElement("canvas");
+        next.width = across;
+        next.height = Math.max(1, Math.round(across * keptH / keptW));
+        const g = next.getContext("2d");
+        if (across === width) {                  // see-through parts of a picture come out blank
+          g.fillStyle = "#fff";
+          g.fillRect(0, 0, next.width, next.height);
+        }
+        g.imageSmoothingQuality = "high";
+        // The whole of it is drawn, centred, so anything being trimmed falls outside. (Choosing a part of a
+        // turned phone photo to draw has gone wrong in some browsers.)
+        const wide = from === image ? next.width * w / keptW : next.width;
+        const high = from === image ? next.height * h / keptH : next.height;
+        g.drawImage(from, (next.width - wide) / 2, (next.height - high) / 2, wide, high);
+        if (from !== image) from.width = from.height = 0;       // hand the memory back
+        from = next;
+      }
+      return from;
+    } finally {
+      URL.revokeObjectURL(url);
+    }
+  }
+
+  // Put an uploaded photo up in place of the camera, ready to Capture
+  async function openPhoto(file) {
+    if (!file || busy()) return;
+    const request = ++opening;
+    status.textContent = "Opening your photo...";
+    let picture;
+    try {
+      picture = await shrink(file);
+    } catch (err) {
+      console.warn("Could not open the photo:", err);
+      if (request === opening && !busy()) status.textContent = "Could not open that file. Try a JPG or PNG photo.";
+      return;
+    }
+    if (request !== opening || busy()) return;      // something else was chosen or started meanwhile
+    stop();                                          // closes the camera if it is on
+    still = picture;
+    out.setAttribute("aria-label", "ASCII view of your uploaded photo");
+    render();
+    frameId = requestAnimationFrame(loop);
+    findPlace();
+    status.textContent = "Press Capture to make your printout.";
+    status.scrollIntoView({ block: "nearest" });     // a tall photo pushes the buttons down
+  }
+
+  uploadButton.addEventListener("click", () => fileInput.click());
+  fileInput.addEventListener("change", () => {
+    const file = fileInput.files[0];
+    fileInput.value = "";                            // so choosing the same photo again still counts
+    openPhoto(file);
+  });
+
+  // Computers: a photo can also be dragged onto the page. Left alone, the browser would leave the site to show it
+  const draggingFiles = event => !!event.dataTransfer && [...event.dataTransfer.types].includes("Files");
+  window.addEventListener("dragover", event => {
+    if (!draggingFiles(event)) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = busy() ? "none" : "copy";
+    screenBox.classList.toggle("drop", !busy());
+  });
+  window.addEventListener("dragleave", event => {
+    if (!event.relatedTarget) screenBox.classList.remove("drop");     // it left the window
+  });
+  window.addEventListener("drop", event => {
+    if (!draggingFiles(event)) return;
+    event.preventDefault();
+    screenBox.classList.remove("drop");
+    openPhoto(event.dataTransfer.files[0]);
+  });
+
   button.addEventListener("click", () => stream ? stop() : start());
   flipButton.addEventListener("click", flip);
   window.addEventListener("pagehide", () => stop());
@@ -1027,14 +1171,14 @@ o88o     o8888o 8""88888P'   `Y8bood8P'  o888o o888o       `Y8bood8P'  o88o     
     updateButtons();
   });
 
-  // While the camera is on, the spacebar means "capture", except while a name is being typed
+  // While a picture is up, the spacebar means "capture", except while a name is being typed
   document.addEventListener("keydown", event => {
-    if (event.code !== "Space" || !stream || nameDialog.open || viewer.open) return;
+    if (event.code !== "Space" || !(stream || still) || nameDialog.open || viewer.open) return;
     event.preventDefault();
     if (!event.repeat) snapshot();
   });
   document.addEventListener("keyup", event => {
-    if (event.code === "Space" && stream && !nameDialog.open && !viewer.open) event.preventDefault();
+    if (event.code === "Space" && (stream || still) && !nameDialog.open && !viewer.open) event.preventDefault();
   });
 
   // Last, once everything the feed draws with is ready
